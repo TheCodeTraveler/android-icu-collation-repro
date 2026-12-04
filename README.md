@@ -39,7 +39,7 @@ Android values in the last column are the predictions CI asserts (see the run fo
 ## Versions
 
 - .NET SDK 11.0.100 (`global.json`), Android workload set 11.0.100.1 (`dotnet workload install android --version 11.0.100.1`, Android manifest 37.2.31), `net11.0-android` on CoreCLR.
-- Mono cell: `net10.0-android`, because .NET 11 Android removed Mono (NETSDK1242). Both runtimes share System.Globalization.Native.
+- Mono cells run .NET 10.0.15 (`net10.0-android`) and CoreCLR cells run .NET 11.0.0, because .NET 11 Android removed Mono (NETSDK1242). Both runtimes share System.Globalization.Native.
 - Emulators: x86_64 `google_apis`, API 24, 29, 34 and 36 (API 24 is .NET's minimum).
 - Every run records `dotnet --version`, `dotnet workload list` and the resolved Android SDK pack versions (net11 CoreCLR and the net10 Mono pack) in `versions.txt` in the run's artifacts and in each job summary.
 - No NuGet packages; no MAUI.
@@ -54,7 +54,7 @@ Android values in the last column are the predictions CI asserts (see the run fo
 | Fix approach | ICU4C on every host; Android also ICU4J (`icu4j.` rows) | Open the locale collator, set secondary strength, compare. The tailored order survives (`ı` = `I`, `ña` > `nz`, ...). This shows the device's ICU still has the tailoring that .NET's rebuild throws away. |
 | Workaround | Android app and control, .NET only | `CompareOptions.IgnoreCase \| IgnoreKanaType \| IgnoreWidth` gives the tailored values on the same device (see below). |
 
-`.github/workflows/repro.yml` is green only when the control is clean and every Android cell shows the bug. `ci/assert-results.py` fails on a missing `C61-DONE`, a missing or duplicate result, or any value that differs from `expected/*.json`, so an app that did not run cannot pass. The workaround leg works for compare, sort and `IndexOf`, at the price of also ignoring kana and width differences. It does not help `ToUpper` or `ToLower` (Turkish casing stays wrong) and it does not fix `IgnoreCase` alone; both need a change in dotnet/runtime. `libicui18n.so` is on AOSP's public library list since Android 7.0, and .NET loads it itself on Android, so the ICU4C probe asserts like any other row; if it cannot load, the app logs `C61-ERROR` and no `C61-DONE`, which fails the cell.
+`.github/workflows/repro.yml` is green only when the control is clean and every Android cell shows the bug. `ci/assert-results.py` fails on a missing `C61-DONE`, a missing or duplicate result, or any value that differs from `expected/*.json`, so an app that did not run cannot pass. The workaround leg works for compare, sort and `IndexOf`, at the price of also ignoring kana and width differences. It does not help `ToUpper` or `ToLower` (Turkish casing stays wrong) and it does not fix `IgnoreCase` alone; both need a change in dotnet/runtime. `libicui18n.so` is on AOSP's public library list since Android 7.0, but the ICU4C probe is its own `dlopen`, not .NET's, so it can fail where .NET's loads (seen on API 29 CoreCLR). The app then logs the `dlerror` text and the mapped `libicu*` paths, logs `C61-ERROR` and no `C61-DONE`, and the cell fails.
 
 CI: (run link added after the first run)
 

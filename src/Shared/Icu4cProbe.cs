@@ -34,8 +34,14 @@ public sealed unsafe class Icu4cProbe : ICollationProbe
 
         foreach (var libraryName in GetLibraryNames())
         {
-            if (!NativeLibrary.TryLoad(libraryName, out var library))
+            nint library;
+            try
             {
+                library = NativeLibrary.Load(libraryName);
+            }
+            catch (Exception exception) when (exception is DllNotFoundException or BadImageFormatException)
+            {
+                attempts.Add($"{libraryName}: {exception.Message.ReplaceLineEndings(" ")}");
                 continue;
             }
 
@@ -110,11 +116,59 @@ public sealed unsafe class Icu4cProbe : ICollationProbe
             yield return overridePath;
         }
 
+        foreach (var mappedPath in GetMappedIcuLibraryPaths())
+        {
+            yield return mappedPath;
+        }
+
+        foreach (var directory in AndroidLibraryDirectories)
+        {
+            yield return $"{directory}/libicui18n.so";
+        }
+
         yield return "libicui18n.so";
         for (var version = LastIcuVersion; version >= FirstIcuVersion; version--)
         {
             yield return $"libicui18n.so.{version}";
         }
+    }
+
+    static readonly string[] AndroidLibraryDirectories =
+    [
+        "/apex/com.android.i18n/lib64",
+        "/apex/com.android.i18n/lib",
+        "/apex/com.android.runtime/lib64",
+        "/apex/com.android.runtime/lib",
+        "/system/lib64",
+        "/system/lib",
+    ];
+
+    // Logged for every cell so a failed dlopen can be compared with what the process already mapped
+    public static IReadOnlyList<string> GetMappedIcuLibraryPaths()
+    {
+        const string mapsPath = "/proc/self/maps";
+        if (!File.Exists(mapsPath))
+        {
+            return [];
+        }
+
+        var paths = new List<string>();
+        foreach (var line in File.ReadLines(mapsPath))
+        {
+            var pathStart = line.IndexOf('/');
+            if (pathStart < 0)
+            {
+                continue;
+            }
+
+            var path = line[pathStart..];
+            if (path.Contains("libicu", StringComparison.Ordinal) && !paths.Contains(path))
+            {
+                paths.Add(path);
+            }
+        }
+
+        return paths;
     }
 
     static void* Export(nint library, string name, int version) =>
