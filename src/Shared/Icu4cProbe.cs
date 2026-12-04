@@ -15,7 +15,7 @@ public sealed unsafe class Icu4cProbe : ICollationProbe
     readonly delegate* unmanaged<nint, char*, int, char*, int, int> compare;
     readonly delegate* unmanaged<nint, void> closeCollator;
 
-    Icu4cProbe(nint library, int version)
+    Icu4cProbe(nint library, int version, string libraryName)
     {
         openCollator = (delegate* unmanaged<byte*, int*, nint>)Export(library, "ucol_open", version);
         getRules = (delegate* unmanaged<nint, int*, char*>)Export(library, "ucol_getRules", version);
@@ -23,9 +23,12 @@ public sealed unsafe class Icu4cProbe : ICollationProbe
         compare = (delegate* unmanaged<nint, char*, int, char*, int, int>)Export(library, "ucol_strcoll", version);
         closeCollator = (delegate* unmanaged<nint, void>)Export(library, "ucol_close", version);
         Source = $"icu4c-{version}";
+        LibraryName = libraryName;
     }
 
     public string Source { get; }
+
+    public string LibraryName { get; }
 
     public static bool TryCreate(out Icu4cProbe? probe, out string detail)
     {
@@ -52,7 +55,7 @@ public sealed unsafe class Icu4cProbe : ICollationProbe
                     continue;
                 }
 
-                probe = new Icu4cProbe(library, version);
+                probe = new Icu4cProbe(library, version, libraryName);
                 detail = $"{libraryName} (ICU {version})";
                 return true;
             }
@@ -116,7 +119,7 @@ public sealed unsafe class Icu4cProbe : ICollationProbe
             yield return overridePath;
         }
 
-        foreach (var mappedPath in GetMappedIcuLibraryPaths())
+        foreach (var mappedPath in GetMappedIcuLibraryPaths().Where(IsI18nLibraryPath))
         {
             yield return mappedPath;
         }
@@ -127,6 +130,13 @@ public sealed unsafe class Icu4cProbe : ICollationProbe
         }
 
         yield return "libicui18n.so";
+
+        // Android has no versioned libicui18n.so.NN names; each failed attempt adds an error line, and the combined detail overflowed logcat's line limit
+        if (OperatingSystem.IsAndroid())
+        {
+            yield break;
+        }
+
         for (var version = LastIcuVersion; version >= FirstIcuVersion; version--)
         {
             yield return $"libicui18n.so.{version}";
@@ -170,6 +180,9 @@ public sealed unsafe class Icu4cProbe : ICollationProbe
 
         return paths;
     }
+
+    static bool IsI18nLibraryPath(string path) =>
+        Path.GetFileName(path).StartsWith("libicui18n.so", StringComparison.Ordinal);
 
     static void* Export(nint library, string name, int version) =>
         (void*)NativeLibrary.GetExport(library, $"{name}_{version}");

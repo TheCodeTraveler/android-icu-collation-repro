@@ -19,6 +19,7 @@ public sealed class MainActivity : Activity
 
         if (Interlocked.Exchange(ref hasRun, 1) == 1)
         {
+            Log.Info(LogTag, $"{ResultWriter.InfoPrefix}\toncreate-skipped");
             return;
         }
 
@@ -37,11 +38,12 @@ public sealed class MainActivity : Activity
 
             results.AddRange(CollationProbes.RunProbeChecks(new Icu4jProbe(), idPrefix: "icu4j."));
 
-            // .NET dlopens libicui18n.so itself on Android, so a failure here is reported with the dlerror text and still fails the cell
+            // The probe's own dlopen can be refused where .NET's succeeds (API 29 CoreCLR), so that is a logged finding the asserter allows for named hosts only
             var isNativeProbeAvailable = Icu4cProbe.TryCreate(out var nativeProbe, out var detail) && nativeProbe is not null;
             if (isNativeProbeAvailable)
             {
                 results.AddRange(CollationProbes.RunProbeChecks(nativeProbe!, idPrefix: ""));
+                results.Add(("info.probe-library", nativeProbe!.LibraryName));
             }
 
             foreach (var (id, value) in results)
@@ -51,8 +53,7 @@ public sealed class MainActivity : Activity
 
             if (!isNativeProbeAvailable)
             {
-                Log.Error(LogTag, $"{ResultWriter.ErrorPrefix}\tICU4C unavailable: {detail}");
-                return;
+                Log.Warn(LogTag, $"{ResultWriter.NativeProbeUnavailablePrefix}\t{detail}");
             }
 
             Log.Info(LogTag, ResultWriter.FormatDone(results.Count));
