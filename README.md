@@ -34,7 +34,7 @@ On macOS the probe cannot find `libicui18n.so*`, so point it at Homebrew's ICU: 
 | `ucol_getRules` length for tr, es, sv, da, sk | non-empty | 0 |
 | Same compare, sort and `IndexOf` with `IgnoreCase \| IgnoreKanaType \| IgnoreWidth` | tailored | tailored (workaround) |
 
-Android values in the last column are the values observed on all eight Android cells and asserted by CI (`expected/android.json`). The full list is in each run's job summary.
+Android values in the last column are the values observed on all eight Android cells (ICU4C rows: seven cells; API 29 CoreCLR via ICU4J) and asserted by CI (`expected/android.json`). The full list is in each run's job summary.
 
 ## Versions
 
@@ -44,9 +44,9 @@ Android values in the last column are the values observed on all eight Android c
 - Every run records `dotnet --version`, `dotnet workload list` and the resolved Android SDK pack versions (net11 CoreCLR and the net10 Mono pack) in `versions.txt` in the run's artifacts and in each job summary.
 - No NuGet packages; no MAUI.
 
-## Legs and how CI proves them
+## Cases and how CI proves them
 
-| Leg | Where | Proof |
+| Case | Where | Proof |
 |---|---|---|
 | Bug | Android app, `RunDotnetChecks` | .NET culture compare, sort and casing give the root values above. |
 | Control | `Repro.Console` on ubuntu-24.04 | Same checks give the tailored values. Same `None` values on Android show the tailoring is on the device. |
@@ -54,9 +54,9 @@ Android values in the last column are the values observed on all eight Android c
 | Fix approach | ICU4C on every host except API 29 CoreCLR (see Mechanism); Android also ICU4J (`icu4j.` rows) | Open the locale collator, set secondary strength, compare. The tailored order survives (`ı` = `I`, `ña` > `nz`, ...). This shows the device's ICU still has the tailoring that .NET's rebuild throws away. |
 | Workaround | Android app and control, .NET only | `CompareOptions.IgnoreCase \| IgnoreKanaType \| IgnoreWidth` gives the tailored values on the same device (see below). |
 
-`.github/workflows/repro.yml` is green only when the control is clean and every Android cell shows the bug. `ci/assert-results.py` fails on a missing `C61-DONE`, a missing or duplicate result, or any value that differs from `expected/*.json`, so an app that did not run cannot pass. The workaround leg works for compare, sort and `IndexOf`, at the price of also ignoring kana and width differences. It does not help `ToUpper` or `ToLower` (Turkish casing stays wrong) and it does not fix `IgnoreCase` alone; both need a change in dotnet/runtime. `libicui18n.so` is on AOSP's public library list since Android 7.0, but the ICU4C probe is its own `dlopen`, not .NET's. On API 29 CoreCLR the linker refuses it (`is not accessible for the namespace "(anonymous)"`) although .NET's own ICU works on that cell (the tailored `None` values prove it). The app then logs `C61-ICU4C-UNAVAILABLE` with the `dlerror` text and the mapped `libicu*` paths, and still logs `C61-DONE`. `ci/assert-results.py` allows the ICU4C rows (`mechanism.*`, `fix.*`) to be absent only on `android-api-29-coreclr`, only with that marker and the namespace text, and never with partial ICU4C rows. Every .NET row and every `icu4j.` row is still required there.
+`.github/workflows/repro.yml` is green only when the control is clean and every Android cell shows the bug. `ci/assert-results.py` fails on a missing `C61-DONE`, a missing or duplicate result, or any value that differs from `expected/*.json`, so an app that did not run cannot pass. The workaround case works for compare, sort and `IndexOf`, at the price of also ignoring kana and width differences. It does not help `ToUpper` or `ToLower` (Turkish casing stays wrong) and it does not fix `IgnoreCase` alone; both need a change in dotnet/runtime. `libicui18n.so` is on AOSP's public library list since Android 7.0, but the ICU4C probe is its own `dlopen`, not .NET's. On API 29 CoreCLR the linker refuses it (`is not accessible for the namespace "(anonymous)"`) although .NET's own ICU works on that cell (the tailored `None` values prove it). The app then logs `C61-ICU4C-UNAVAILABLE` with the `dlerror` text and the mapped `libicu*` paths, and still logs `C61-DONE`. `ci/assert-results.py` allows the ICU4C rows (`mechanism.*`, `fix.*`) to be absent only on `android-api-29-coreclr`, only with that marker and the namespace text, and never with partial ICU4C rows. Every .NET row and every `icu4j.` row is still required there.
 
-CI: (run link added after the first run)
+CI: [run 47418040334](https://github.com/TheCodeTraveler/android-icu-collation-repro/actions/runs/47418040334)
 
 Upstream: [dotnet/runtime#106560](https://github.com/dotnet/runtime/issues/106560) (open; where we comment), PR [dotnet/runtime#132002](https://github.com/dotnet/runtime/pull/132002) (open; casing fix). Collation reports closed as "Android's ICU": [#37069](https://github.com/dotnet/runtime/issues/37069) (also covers #56407, a duplicate), [#60568](https://github.com/dotnet/runtime/issues/60568).
 
