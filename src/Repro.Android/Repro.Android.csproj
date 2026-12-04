@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net11.0-android</TargetFramework>
+    <SupportedOSPlatformVersion>24</SupportedOSPlatformVersion>
+    <ApplicationId>com.example.androidicucollationrepro</ApplicationId>
+    <AssemblyName>Repro.Android</AssemblyName>
+    <!-- Release builds default to an aab, which adb cannot install -->
+    <AndroidPackageFormat>apk</AndroidPackageFormat>
+    <ReproRuntime Condition="'$(ReproRuntime)' == ''">coreclr</ReproRuntime>
+  </PropertyGroup>
+
+  <!-- .NET 11 Android removed Mono (NETSDK1242), so the Mono cell is the only one built for net10.0 -->
+  <PropertyGroup Condition="'$(ReproRuntime)' == 'mono'">
+    <TargetFramework>net10.0-android</TargetFramework>
+    <UseMonoRuntime>true</UseMonoRuntime>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(ReproRuntime)' == 'coreclr'">
+    <UseMonoRuntime>false</UseMonoRuntime>
+  </PropertyGroup>
+
+  <Target Name="RejectUnknownReproRuntime" BeforeTargets="PrepareForBuild" Condition="'$(ReproRuntime)' != 'coreclr' and '$(ReproRuntime)' != 'mono'">
+    <Error Text="ReproRuntime must be coreclr or mono, not '$(ReproRuntime)'." />
+  </Target>
+</Project>

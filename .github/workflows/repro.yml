@@ -1,0 +1,160 @@
+name: Repro
+
+on:
+    push:
+        branches: [main]
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: repro-${{ github.ref }}
+    cancel-in-progress: true
+
+env:
+    DOTNET_NOLOGO: 'true'
+    DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
+
+jobs:
+    control:
+        name: Control (.NET 11 on Linux with a full ICU)
+        runs-on: ubuntu-24.04
+        timeout-minutes: 20
+        steps:
+            -   name: Setup repository checkout
+                uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+            -   name: Setup .NET SDK
+                uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+                with:
+                    global-json-file: global.json
+
+            -   name: Build the control app
+                run: dotnet build src/Repro.Console -c Release
+
+            -   name: Run the control app
+                run: |
+                    mkdir -p artifacts/control
+                    dotnet --info > artifacts/control/environment.txt
+                    ls /usr/lib/x86_64-linux-gnu | grep -E '^libicui18n' >> artifacts/control/environment.txt || true
+                    dotnet src/Repro.Console/bin/Release/net11.0/Repro.Console.dll | tee artifacts/control/output.txt
+
+            -   name: Assert the control shows the correct behavior
+                if: ${{ !cancelled() }}
+                run: |
+                    python3 -I ci/assert-results.py --host "control" --expected expected/control.json \
+                        --log artifacts/control/output.txt --summary artifacts/control/summary.md \
+                        --results-json artifacts/control/results.json
+                    status=$?
+                    cat artifacts/control/summary.md >> "$GITHUB_STEP_SUMMARY"
+                    exit $status
+
+            -   name: Upload results
+                if: ${{ !cancelled() }}
+                uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+                with:
+                    name: results-control
+                    path: artifacts/control
+                    if-no-files-found: warn
+
+    android:
+        name: Android API ${{ matrix.api-level }} ${{ matrix.runtime }}
+        runs-on: ubuntu-24.04
+        timeout-minutes: 75
+        strategy:
+            fail-fast: false
+            matrix:
+                api-level: [24, 29, 34, 36]
+                runtime: [coreclr, mono]
+        steps:
+            -   name: Setup repository checkout
+                uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+            -   name: Setup .NET SDK
+                uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+                with:
+                    global-json-file: global.json
+
+            -   name: Setup Java
+                uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+                with:
+                    distribution: 'microsoft'
+                    java-version: '21'
+
+            -   name: Install the .NET Android workload
+                run: dotnet workload install android
+
+            -   name: Restore and build the app
+                run: bash ci/build-android.sh ${{ matrix.runtime }}
+
+            -   name: Setup KVM
+                run: |
+                    echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+                    sudo udevadm control --reload-rules
+                    sudo udevadm trigger --name-match=kvm --settle
+                    # Without a usable /dev/kvm the emulator action only warns and runs far too slowly
+                    if ! { test -r /dev/kvm && test -w /dev/kvm; }; then
+                        echo '::error::/dev/kvm is not usable, so the Android emulator cannot use hardware acceleration.'
+                        exit 1
+                    fi
+
+            -   name: Run the app on an emulator
+                if: ${{ !cancelled() }}
+                timeout-minutes: 45
+                uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+                with:
+                    api-level: ${{ matrix.api-level }}
+                    target: google_apis
+                    arch: x86_64
+                    profile: pixel_7_pro
+                    cores: 4
+                    ram-size: 4096M
+                    disk-size: 6000M
+                    force-avd-creation: false
+                    emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+                    disable-animations: true
+                    # One line, because the action runs each script line in its own shell
+                    script: bash ci/run-android.sh ${{ matrix.runtime }}
+
+            -   name: Assert the emulator shows the bug
+                if: ${{ !cancelled() }}
+                run: |
+                    host="android-api-${{ matrix.api-level }}-${{ matrix.runtime }}"
+                    python3 -I ci/assert-results.py --host "$host" --expected expected/android.json \
+                        --log artifacts/android-${{ matrix.runtime }}/c61.txt --summary artifacts/android-${{ matrix.runtime }}/summary.md \
+                        --results-json artifacts/android-${{ matrix.runtime }}/results.json
+                    status=$?
+                    cat artifacts/android-${{ matrix.runtime }}/summary.md >> "$GITHUB_STEP_SUMMARY"
+                    exit $status
+
+            -   name: Upload results
+                if: ${{ !cancelled() }}
+                uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+                with:
+                    name: results-android-api-${{ matrix.api-level }}-${{ matrix.runtime }}
+                    path: artifacts/android-${{ matrix.runtime }}
+                    if-no-files-found: warn
+
+    summary:
+        name: Verdict
+        needs: [control, android]
+        if: ${{ !cancelled() }}
+        runs-on: ubuntu-24.04
+        steps:
+            -   name: Assert every leg behaved as expected
+                env:
+                    CONTROL_RESULT: ${{ needs.control.result }}
+                    ANDROID_RESULT: ${{ needs.android.result }}
+                run: |
+                    {
+                        echo "## Verdict"
+                        echo
+                        echo "| Leg | Expected | Job result |"
+                        echo "|---|---|---|"
+                        echo "| Control: .NET 11 on Linux with a full ICU | correct tailored results | $CONTROL_RESULT |"
+                        echo "| Bug, mechanism and fix legs: Android emulators | bug signature shown on every API level and runtime | $ANDROID_RESULT |"
+                        echo
+                        echo "Green only when the control is clean AND every Android cell shows the bug. A cell that did not run is a failure, not a pass."
+                    } >> "$GITHUB_STEP_SUMMARY"
+                    test "$CONTROL_RESULT" = success && test "$ANDROID_RESULT" = success

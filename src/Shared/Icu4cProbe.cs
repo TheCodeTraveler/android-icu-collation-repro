@@ -1,0 +1,133 @@
+using System.Runtime.InteropServices;
+
+namespace Repro;
+
+// Calls the same ICU4C functions that System.Globalization.Native calls, so the observed rule string is what .NET's ucol_getRules sees.
+public sealed unsafe class Icu4cProbe : ICollationProbe
+{
+    const int UcolSecondary = 1;
+    const int FirstIcuVersion = 44;
+    const int LastIcuVersion = 99;
+
+    readonly delegate* unmanaged<byte*, int*, nint> openCollator;
+    readonly delegate* unmanaged<nint, int*, char*> getRules;
+    readonly delegate* unmanaged<nint, int, void> setStrength;
+    readonly delegate* unmanaged<nint, char*, int, char*, int, int> compare;
+    readonly delegate* unmanaged<nint, void> closeCollator;
+
+    Icu4cProbe(nint library, int version)
+    {
+        openCollator = (delegate* unmanaged<byte*, int*, nint>)Export(library, "ucol_open", version);
+        getRules = (delegate* unmanaged<nint, int*, char*>)Export(library, "ucol_getRules", version);
+        setStrength = (delegate* unmanaged<nint, int, void>)Export(library, "ucol_setStrength", version);
+        compare = (delegate* unmanaged<nint, char*, int, char*, int, int>)Export(library, "ucol_strcoll", version);
+        closeCollator = (delegate* unmanaged<nint, void>)Export(library, "ucol_close", version);
+        Source = $"icu4c-{version}";
+    }
+
+    public string Source { get; }
+
+    public static bool TryCreate(out Icu4cProbe? probe, out string detail)
+    {
+        probe = null;
+        var attempts = new List<string>();
+
+        foreach (var libraryName in GetLibraryNames())
+        {
+            if (!NativeLibrary.TryLoad(libraryName, out var library))
+            {
+                continue;
+            }
+
+            for (var version = FirstIcuVersion; version <= LastIcuVersion; version++)
+            {
+                if (!NativeLibrary.TryGetExport(library, $"ucol_open_{version}", out _))
+                {
+                    continue;
+                }
+
+                probe = new Icu4cProbe(library, version);
+                detail = $"{libraryName} (ICU {version})";
+                return true;
+            }
+
+            attempts.Add($"{libraryName}: loaded, no versioned ucol_open");
+        }
+
+        detail = attempts.Count == 0 ? "no ICU library could be loaded" : string.Join("; ", attempts);
+        return false;
+    }
+
+    public int? GetRulesLength(string cultureName)
+    {
+        var collator = Open(cultureName);
+        if (collator == 0)
+        {
+            return null;
+        }
+
+        try
+        {
+            int length = -1;
+            getRules(collator, &length);
+            return length;
+        }
+        finally
+        {
+            closeCollator(collator);
+        }
+    }
+
+    public int? CompareAtSecondaryStrength(string cultureName, string first, string second)
+    {
+        var collator = Open(cultureName);
+        if (collator == 0)
+        {
+            return null;
+        }
+
+        try
+        {
+            setStrength(collator, UcolSecondary);
+            fixed (char* firstPointer = first)
+            fixed (char* secondPointer = second)
+            {
+                return Math.Sign(compare(collator, firstPointer, first.Length, secondPointer, second.Length));
+            }
+        }
+        finally
+        {
+            closeCollator(collator);
+        }
+    }
+
+    // The override lets a developer point at a Homebrew ICU when running on macOS
+    static IEnumerable<string> GetLibraryNames()
+    {
+        var overridePath = Environment.GetEnvironmentVariable("REPRO_ICU_I18N_LIBRARY");
+        if (!string.IsNullOrEmpty(overridePath))
+        {
+            yield return overridePath;
+        }
+
+        yield return "libicui18n.so";
+        for (var version = LastIcuVersion; version >= FirstIcuVersion; version--)
+        {
+            yield return $"libicui18n.so.{version}";
+        }
+    }
+
+    static void* Export(nint library, string name, int version) =>
+        (void*)NativeLibrary.GetExport(library, $"{name}_{version}");
+
+    nint Open(string cultureName)
+    {
+        var locale = System.Text.Encoding.ASCII.GetBytes(cultureName.Replace('-', '_') + "\0");
+        int errorCode = 0;
+        fixed (byte* localePointer = locale)
+        {
+            var collator = openCollator(localePointer, &errorCode);
+            return errorCode > 0 ? 0 : collator;
+        }
+    }
+}
