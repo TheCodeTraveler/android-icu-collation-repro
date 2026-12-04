@@ -58,7 +58,7 @@ Android values in the last column are the values observed on all eight Android c
 
 CI: [run 47418040334](https://github.com/TheCodeTraveler/android-icu-collation-repro/actions/runs/47418040334)
 
-Upstream: [dotnet/runtime#106560](https://github.com/dotnet/runtime/issues/106560) (open; where we comment), PR [dotnet/runtime#132002](https://github.com/dotnet/runtime/pull/132002) (open; casing fix). Collation reports closed as "Android's ICU": [#37069](https://github.com/dotnet/runtime/issues/37069) (also covers #56407, a duplicate), [#60568](https://github.com/dotnet/runtime/issues/60568).
+Upstream: [dotnet/runtime#106560](https://github.com/dotnet/runtime/issues/106560) (open; [our comment](https://github.com/dotnet/runtime/issues/106560#issuecomment-7423805962)), PR [dotnet/runtime#132002](https://github.com/dotnet/runtime/pull/132002) (open; casing fix). Collation reports closed as "Android's ICU": [#37069](https://github.com/dotnet/runtime/issues/37069) (also covers #56407, a duplicate), [#60568](https://github.com/dotnet/runtime/issues/60568).
 
 ## Root cause
 
