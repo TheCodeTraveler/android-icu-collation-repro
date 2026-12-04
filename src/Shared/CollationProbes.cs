@@ -17,6 +17,15 @@ public static class CollationProbes
 
     static readonly string[] RulesCultures = ["tr-TR", "es-ES", "sv-SE", "da-DK", "sk-SK"];
 
+    // IgnoreKanaType and IgnoreWidth together make .NET skip the rebuild-from-rule-string path, so the locale tailoring survives IgnoreCase
+    const CompareOptions IgnoreCaseWithoutRuleRebuild = CompareOptions.IgnoreCase | CompareOptions.IgnoreKanaType | CompareOptions.IgnoreWidth;
+
+    static readonly (string Name, string Culture, string Source, string Value)[] IndexOfCases =
+    [
+        ("tr-I-in-dotless-i", "tr-TR", "I", "ı"),
+        ("sk-h-in-chata", "sk-SK", "chata", "h"),
+    ];
+
     static readonly string[] SpanishWords = ["año", "anzuelo", "Ñandú", "nube"];
 
     public static IEnumerable<(string Id, string Value)> RunDotnetChecks()
@@ -28,9 +37,22 @@ public static class CollationProbes
             yield return ($"compare.{name}.IgnoreCase", Math.Sign(compareInfo.Compare(first, second, CompareOptions.IgnoreCase)).ToString(CultureInfo.InvariantCulture));
         }
 
-        var spanishWords = SpanishWords.ToList();
-        spanishWords.Sort(StringComparer.Create(CultureInfo.GetCultureInfo("es-ES"), ignoreCase: true));
-        yield return ("sort.es-ES.IgnoreCase", string.Join(", ", spanishWords));
+        foreach (var (name, culture, first, second) in ComparePairs)
+        {
+            var compareInfo = CultureInfo.GetCultureInfo(culture).CompareInfo;
+            yield return ($"workaround.compare.{name}", Math.Sign(compareInfo.Compare(first, second, IgnoreCaseWithoutRuleRebuild)).ToString(CultureInfo.InvariantCulture));
+        }
+
+        foreach (var (name, culture, source, value) in IndexOfCases)
+        {
+            var compareInfo = CultureInfo.GetCultureInfo(culture).CompareInfo;
+            yield return ($"indexof.{name}.IgnoreCase", compareInfo.IndexOf(source, value, CompareOptions.IgnoreCase).ToString(CultureInfo.InvariantCulture));
+            yield return ($"workaround.indexof.{name}", compareInfo.IndexOf(source, value, IgnoreCaseWithoutRuleRebuild).ToString(CultureInfo.InvariantCulture));
+        }
+
+        var spanishCompareInfo = CultureInfo.GetCultureInfo("es-ES").CompareInfo;
+        yield return ("sort.es-ES.IgnoreCase", SortSpanishWords(spanishCompareInfo, CompareOptions.IgnoreCase));
+        yield return ("workaround.sort.es-ES", SortSpanishWords(spanishCompareInfo, IgnoreCaseWithoutRuleRebuild));
 
         var turkish = CultureInfo.GetCultureInfo("tr-TR");
         yield return ("casing.tr-TR.ToUpper-i", HexCodePoints("i".ToUpper(turkish)));
@@ -39,7 +61,7 @@ public static class CollationProbes
 
     public static IEnumerable<(string Id, string Value)> RunProbeChecks(ICollationProbe probe, string idPrefix)
     {
-        yield return (idPrefix.StartsWith("info.", StringComparison.Ordinal) ? $"{idPrefix}probe-source" : "info.probe-source", probe.Source);
+        yield return ($"info.{idPrefix}probe-source", probe.Source);
 
         foreach (var culture in RulesCultures)
         {
@@ -52,6 +74,13 @@ public static class CollationProbes
             var sign = probe.CompareAtSecondaryStrength(culture, first, second);
             yield return ($"{idPrefix}fix.secondary-strength.{name}", sign?.ToString(CultureInfo.InvariantCulture) ?? "unavailable");
         }
+    }
+
+    static string SortSpanishWords(CompareInfo compareInfo, CompareOptions options)
+    {
+        var words = SpanishWords.ToList();
+        words.Sort((first, second) => compareInfo.Compare(first, second, options));
+        return string.Join(", ", words);
     }
 
     static string HexCodePoints(string text) => string.Join(" ", text.Select(character => $"U+{(int)character:X4}"));

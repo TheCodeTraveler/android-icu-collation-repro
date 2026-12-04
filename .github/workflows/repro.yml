@@ -43,10 +43,10 @@ jobs:
             -   name: Assert the control shows the correct behavior
                 if: ${{ !cancelled() }}
                 run: |
+                    status=0
                     python3 -I ci/assert-results.py --host "control" --expected expected/control.json \
                         --log artifacts/control/output.txt --summary artifacts/control/summary.md \
-                        --results-json artifacts/control/results.json
-                    status=$?
+                        --results-json artifacts/control/results.json || status=$?
                     cat artifacts/control/summary.md >> "$GITHUB_STEP_SUMMARY"
                     exit $status
 
@@ -83,7 +83,9 @@ jobs:
                     java-version: '21'
 
             -   name: Install the .NET Android workload
-                run: dotnet workload install android
+                run: |
+                    dotnet workload install android --version 11.0.100.1
+                    dotnet workload list
 
             -   name: Restore and build the app
                 run: bash ci/build-android.sh ${{ matrix.runtime }}
@@ -109,7 +111,7 @@ jobs:
                     arch: x86_64
                     profile: pixel_7_pro
                     cores: 4
-                    ram-size: 4096M
+                    ram-size: ${{ matrix.api-level == 24 && '2048M' || '4096M' }}
                     disk-size: 6000M
                     force-avd-creation: false
                     emulator-options: -no-snapshot -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
@@ -121,10 +123,11 @@ jobs:
                 if: ${{ !cancelled() }}
                 run: |
                     host="android-api-${{ matrix.api-level }}-${{ matrix.runtime }}"
+                    status=0
                     python3 -I ci/assert-results.py --host "$host" --expected expected/android.json \
                         --log artifacts/android-${{ matrix.runtime }}/c61.txt --summary artifacts/android-${{ matrix.runtime }}/summary.md \
-                        --results-json artifacts/android-${{ matrix.runtime }}/results.json
-                    status=$?
+                        --results-json artifacts/android-${{ matrix.runtime }}/results.json \
+                        --versions artifacts/android-${{ matrix.runtime }}/versions.txt || status=$?
                     cat artifacts/android-${{ matrix.runtime }}/summary.md >> "$GITHUB_STEP_SUMMARY"
                     exit $status
 
@@ -153,8 +156,9 @@ jobs:
                         echo "| Leg | Expected | Job result |"
                         echo "|---|---|---|"
                         echo "| Control: .NET 11 on Linux with a full ICU | correct tailored results | $CONTROL_RESULT |"
-                        echo "| Bug, mechanism and fix legs: Android emulators | bug signature shown on every API level and runtime | $ANDROID_RESULT |"
+                        echo "| Bug, mechanism and fix-approach legs: Android emulators | bug signature shown on every API level and runtime | $ANDROID_RESULT |"
+                        echo "| Workaround leg: Android emulators | IgnoreCase with IgnoreKanaType and IgnoreWidth keeps the tailoring | $ANDROID_RESULT |"
                         echo
-                        echo "Green only when the control is clean AND every Android cell shows the bug. A cell that did not run is a failure, not a pass."
+                        echo "Green only when the control is clean AND every Android cell shows the bug and the workaround values. A cell that did not run is a failure, not a pass."
                     } >> "$GITHUB_STEP_SUMMARY"
                     test "$CONTROL_RESULT" = success && test "$ANDROID_RESULT" = success

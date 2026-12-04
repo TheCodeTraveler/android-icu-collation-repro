@@ -15,18 +15,16 @@ public sealed class MainActivity : Activity
 
         try
         {
-            var results = new List<(string Id, string Value)>(CollationProbes.RunDotnetChecks());
-            results.AddRange(CollationProbes.RunProbeChecks(new Icu4jProbe(), idPrefix: ""));
+            // .NET dlopens libicui18n.so itself on Android, and AOSP has listed it as a public library since 7.0, so a load failure is a failure of the repro
+            if (!Icu4cProbe.TryCreate(out var nativeProbe, out var detail) || nativeProbe is null)
+            {
+                Log.Error(LogTag, $"{ResultWriter.ErrorPrefix}\tICU4C unavailable: {detail}");
+                return;
+            }
 
-            // Informational only: the native libicu is not a public NDK library on every API level, so loading it can legitimately fail
-            if (Icu4cProbe.TryCreate(out var nativeProbe, out var detail) && nativeProbe is not null)
-            {
-                results.AddRange(CollationProbes.RunProbeChecks(nativeProbe, idPrefix: "info.icu4c."));
-            }
-            else
-            {
-                results.Add(("info.icu4c.unavailable", detail));
-            }
+            var results = new List<(string Id, string Value)>(CollationProbes.RunDotnetChecks());
+            results.AddRange(CollationProbes.RunProbeChecks(nativeProbe, idPrefix: ""));
+            results.AddRange(CollationProbes.RunProbeChecks(new Icu4jProbe(), idPrefix: "icu4j."));
 
             foreach (var (id, value) in results)
             {

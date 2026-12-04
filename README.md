@@ -4,12 +4,21 @@ On Android, every culture-aware `CompareOptions.IgnoreCase` operation in .NET (c
 
 ## Run it
 
+Bug, one command (needs a running x86_64 Android emulator, `adb` on the path and the .NET Android workload; set `RUNTIME_IDENTIFIER=android-arm64` on an arm64 host):
+
 ```
-dotnet run --project src/Repro.Console -c Release   # control: Linux or macOS with a full ICU
-dotnet build src/Repro.Android -c Release -p:RuntimeIdentifier=android-x64   # Android app, then run it on an x86_64 emulator
+bash ci/build-android.sh coreclr && bash ci/run-android.sh coreclr && python3 ci/assert-results.py --host local --expected expected/android.json --log artifacts/android-coreclr/c61.txt --summary artifacts/android-coreclr/summary.md --results-json artifacts/android-coreclr/results.json
 ```
 
-The Android app logs `C61-RESULT` lines to logcat (tag `C61`) and ends with `C61-DONE`. `ci/run-android.sh` does the install and launch.
+The last command prints PASS when the bug signature appears. The app logs `C61-RESULT` lines to logcat (tag `C61`) and ends with `C61-DONE`.
+
+Control, on Linux with a full ICU (`libicui18n.so*`):
+
+```
+dotnet run --project src/Repro.Console -c Release
+```
+
+On macOS the probe cannot find `libicui18n.so*`, so point it at Homebrew's ICU: `REPRO_ICU_I18N_LIBRARY=$(brew --prefix icu4c)/lib/libicui18n.dylib dotnet run --project src/Repro.Console -c Release`.
 
 ## Observed vs expected
 
@@ -20,15 +29,19 @@ The Android app logs `C61-RESULT` lines to logcat (tag `C61`) and ends with `C61
 | `Compare("ña", "nz", IgnoreCase)` in es-ES; same for sv-SE `ä`/`z`, da-DK `æ`/`z`, sk-SK `ch`/`h` | 1 | -1 (root) |
 | es-ES `IgnoreCase` sort of `año, anzuelo, Ñandú, nube` | `anzuelo, año, nube, Ñandú` | `año, anzuelo, Ñandú, nube` |
 | `"i".ToUpper(tr-TR)` | `İ` (U+0130) | `I` (U+0049) |
+| `CompareInfo.IndexOf("I", "ı", IgnoreCase)` in tr-TR | 0 | -1 (root) |
+| `CompareInfo.IndexOf("chata", "h", IgnoreCase)` in sk-SK | -1 | 1 (root) |
 | `ucol_getRules` length for tr, es, sv, da, sk | non-empty | 0 |
+| Same compare, sort and `IndexOf` with `IgnoreCase \| IgnoreKanaType \| IgnoreWidth` | tailored | tailored (workaround) |
 
-Android values in the last column are the predictions CI asserts (`expected/android.json`). The full list is in each run's job summary.
+Android values in the last column are the predictions CI asserts (see the run for the observed values) (`expected/android.json`). The full list is in each run's job summary.
 
 ## Versions
 
-- .NET SDK 11.0.100 (`global.json`), `net11.0-android` on CoreCLR.
+- .NET SDK 11.0.100 (`global.json`), Android workload set 11.0.100.1 (`dotnet workload install android --version 11.0.100.1`, Android manifest 37.2.31), `net11.0-android` on CoreCLR.
 - Mono cell: `net10.0-android`, because .NET 11 Android removed Mono (NETSDK1242). Both runtimes share System.Globalization.Native.
 - Emulators: x86_64 `google_apis`, API 24, 29, 34 and 36 (API 24 is .NET's minimum).
+- Every run records `dotnet --version`, `dotnet workload list` and the resolved Android SDK pack versions (net11 CoreCLR and the net10 Mono pack) in `versions.txt` in the run's artifacts and in each job summary.
 - No NuGet packages; no MAUI.
 
 ## Legs and how CI proves them
@@ -37,10 +50,11 @@ Android values in the last column are the predictions CI asserts (`expected/andr
 |---|---|---|
 | Bug | Android app, `RunDotnetChecks` | .NET culture compare, sort and casing give the root values above. |
 | Control | `Repro.Console` on ubuntu-24.04 | Same checks give the tailored values. Same `None` values on Android show the tailoring is on the device. |
-| Mechanism | Android: ICU4J `RuleBasedCollator.Rules`; control: ICU4C `ucol_getRules` | Rule string empty on Android, present on the control. ICU4C on Android is also tried and logged as informational, because libicu is not a public NDK library on every API level. |
-| Fix approach | Android: ICU4J; control: ICU4C | Open the locale collator, set secondary strength, compare. The tailored order survives (`ı` = `I`, `ña` > `nz`, ...). This is what a native fix would do with `ucol_clone` plus `ucol_setStrength`. |
+| Mechanism | `ucol_getRules` through ICU4C on every host (Android: the same `libicui18n.so` .NET loads); Android also through ICU4J (`icu4j.` rows) | Rule string empty on Android, present on the control. |
+| Fix approach | ICU4C on every host; Android also ICU4J (`icu4j.` rows) | Open the locale collator, set secondary strength, compare. The tailored order survives (`ı` = `I`, `ña` > `nz`, ...). This is what a native fix would do with `ucol_clone` plus `ucol_setStrength`. |
+| Workaround | Android app and control, .NET only | `CompareOptions.IgnoreCase \| IgnoreKanaType \| IgnoreWidth` gives the tailored values on the same device (see below). |
 
-`.github/workflows/repro.yml` is green only when the control is clean and every Android cell shows the bug. `ci/assert-results.py` fails on a missing `C61-DONE`, a missing or duplicate result, or any value that differs from `expected/*.json`, so an app that did not run cannot pass. The fix leg cannot be applied from user code to `String.ToUpper` or `CompareInfo` themselves; it needs a change in dotnet/runtime.
+`.github/workflows/repro.yml` is green only when the control is clean and every Android cell shows the bug. `ci/assert-results.py` fails on a missing `C61-DONE`, a missing or duplicate result, or any value that differs from `expected/*.json`, so an app that did not run cannot pass. The workaround leg works for compare, sort and `IndexOf`, at the price of also ignoring kana and width differences. It does not help `ToUpper` or `ToLower` (Turkish casing stays wrong) and it does not fix `IgnoreCase` alone; both need a change in dotnet/runtime. `libicui18n.so` is on AOSP's public library list since Android 7.0, and .NET loads it itself on Android, so the ICU4C probe asserts like any other row; if it cannot load, the app logs `C61-ERROR` and no `C61-DONE`, which fails the cell.
 
 CI: (run link added after the first run)
 
@@ -50,12 +64,12 @@ Upstream issue: (to be filed)
 
 - AOSP passes `--omitCollationRules` to `genrb` for the `coll` bundles: `icu4c/source/data/Makefile.in` (android-7.0.0 to android-10.0.0) and `icu4c/source/data/BUILDRULES.py` in an "android-changed" block (android-11.0.0 to main). Every supported API level is affected.
 - ICU4C always loads the binary tailoring (`%%CollationBin`); the rule string is optional. So `CompareOptions.None` keeps the locale order and `ucol_getRules()` returns "".
-- dotnet/runtime `src/native/libs/System.Globalization.Native/pal_collation.c` `CloneCollatorWithOptions` rebuilds the collator with `ucol_openRules(ucol_getRules() + custom rules)` whenever `IgnoreCase`, `IgnoreNonSpace`, `IgnoreKanaType` or `IgnoreWidth` is set. With an empty base rule string the result is the root collator.
+- dotnet/runtime `src/native/libs/System.Globalization.Native/pal_collation.c` `CloneCollatorWithOptions` rebuilds the collator with `ucol_openRules(ucol_getRules() + custom rules)` whenever custom rules are needed: `IgnoreKanaType` or `IgnoreWidth` at tertiary strength, or `IgnoreCase` or `IgnoreNonSpace` unless both `IgnoreKanaType` and `IgnoreWidth` are also set (then both XORs in `pal_collation.c` are 0 and .NET takes the `ucol_clone` path, which keeps the tailoring). With an empty base rule string the rebuilt collator is the root collator.
 - `NeedsTurkishCasing` and `IsAsciiCasingSameAsInvariant` probe with `IgnoreCase`, so Turkish casing breaks the same way.
 
 ## Recommended fix
 
-In `CloneCollatorWithOptions`, when `ucol_getRules()` is empty for a tailored locale, `ucol_clone` the locale collator and set strength and attributes instead of calling `ucol_openRules`. On Android, `IgnoreCase` would then also ignore kana and width differences; that trade-off needs a maintainer decision. A casing-only fix that decides Turkish casing from the language name is a separate, smaller change.
+In `CloneCollatorWithOptions`, when `ucol_getRules()` is empty for a tailored locale, `ucol_clone` the locale collator and set strength and attributes instead of calling `ucol_openRules`. The `IgnoreCase | IgnoreKanaType | IgnoreWidth` combination already takes that path today, which is why it works as a workaround. A casing-only fix that decides Turkish casing from the language name is a separate, smaller change.
 
 ## License
 

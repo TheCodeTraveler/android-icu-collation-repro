@@ -1,12 +1,14 @@
 """Compares one host's observed C61-RESULT lines with its expected values and fails on any difference, so a run that never produced its results cannot pass."""
 import argparse
 import json
+import os
 import sys
 
 LEGS = [
-    ("Bug leg: .NET culture compare, sort and casing", ("compare.", "sort.", "casing.")),
-    ("Mechanism leg: collation rule string shipped on the host", ("mechanism.",)),
-    ("Fix-approach leg: locale collator at secondary strength", ("fix.",)),
+    ("Bug leg: .NET culture compare, sort, IndexOf and casing", ("compare.", "sort.", "indexof.", "casing.")),
+    ("Mechanism leg: collation rule string shipped on the host (ICU4C, then ICU4J)", ("mechanism.", "icu4j.mechanism.")),
+    ("Fix-approach leg: locale collator at secondary strength (ICU4C, then ICU4J)", ("fix.", "icu4j.fix.")),
+    ("Workaround leg: .NET IgnoreCase | IgnoreKanaType | IgnoreWidth", ("workaround.",)),
 ]
 
 
@@ -44,11 +46,16 @@ def main():
     arguments.add_argument("--log", required=True)
     arguments.add_argument("--summary", required=True)
     arguments.add_argument("--results-json", required=True)
+    arguments.add_argument("--versions")
     options = arguments.parse_args()
 
     expected = json.load(open(options.expected, encoding="utf-8"))
     observed, problems, _ = parse(options.log)
     asserted = {key: value for key, value in observed.items() if not key.startswith("info.")}
+
+    all_prefixes = tuple(prefix for _, prefixes in LEGS for prefix in prefixes)
+    uncovered = [key for key in expected if not key.startswith(all_prefixes)]
+    problems += [f"expected key {key} is not covered by any leg, so it would never be checked" for key in uncovered]
 
     rows, mismatches = [], 0
     for title, prefixes in LEGS:
@@ -68,6 +75,8 @@ def main():
     text = [f"### {options.host}: {'PASS' if passed else 'FAIL'}", f"{mismatches} mismatching checks, {len(problems)} problems."]
     text += [f"- PROBLEM: {problem}" for problem in problems]
     text += rows
+    if options.versions and os.path.exists(options.versions):
+        text += ["\nVersions:", "```", open(options.versions, encoding="utf-8").read().strip(), "```"]
     if info_lines:
         text += ["\nInformational (not asserted):"] + info_lines
     open(options.summary, "w", encoding="utf-8").write("\n".join(text) + "\n")

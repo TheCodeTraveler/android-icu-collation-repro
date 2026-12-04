@@ -7,7 +7,7 @@ artifacts="artifacts/android-$runtime"
 package="com.example.androidicucollationrepro"
 mkdir -p "$artifacts"
 
-apk=$(ls src/Repro.Android/bin/Release/*/android-x64/*-Signed.apk | head -1)
+apk=$(ls src/Repro.Android/bin/Release/*/"${RUNTIME_IDENTIFIER:-android-x64}"/*-Signed.apk | head -1)
 adb logcat -G 16M
 timeout 300 adb install -r "$apk" > "$artifacts/install.txt" 2>&1 || { sleep 10; timeout 300 adb install -r "$apk" > "$artifacts/install.txt" 2>&1; }
 cat "$artifacts/install.txt"
@@ -18,7 +18,7 @@ cat "$artifacts/am-start.txt"
 
 waited=0
 while [ "$waited" -lt 180 ]; do
-    if adb logcat -d -s C61:I C61:E | grep -qE 'C61-(DONE|ERROR)'; then
+    if adb logcat -d -s C61:I | grep -qE 'C61-(DONE|ERROR)'; then
         break
     fi
     sleep 2
@@ -27,7 +27,7 @@ done
 echo "Waited ${waited}s for the app."
 
 adb logcat -d > "$artifacts/logcat.txt"
-adb logcat -d -s C61:I C61:E > "$artifacts/c61.txt"
+adb logcat -d -s C61:I > "$artifacts/c61.txt"
 adb logcat -d -b crash > "$artifacts/crash.txt"
 adb shell getprop ro.build.version.sdk | tr -d '\r' > "$artifacts/api-level.txt"
 adb shell am force-stop "$package"

@@ -24,5 +24,16 @@
   "fix.secondary-strength.es-n-tilde-a-vs-nz": "1",
   "fix.secondary-strength.sv-a-umlaut-vs-z": "1",
   "fix.secondary-strength.da-ae-vs-z": "1",
-  "fix.secondary-strength.sk-ch-vs-h": "1"
+  "fix.secondary-strength.sk-ch-vs-h": "1",
+  "indexof.tr-I-in-dotless-i.IgnoreCase": "0",
+  "indexof.sk-h-in-chata.IgnoreCase": "-1",
+  "workaround.compare.tr-dotless-i-vs-I": "0",
+  "workaround.compare.tr-i-vs-I": "1",
+  "workaround.compare.es-n-tilde-a-vs-nz": "1",
+  "workaround.compare.sv-a-umlaut-vs-z": "1",
+  "workaround.compare.da-ae-vs-z": "1",
+  "workaround.compare.sk-ch-vs-h": "1",
+  "workaround.sort.es-ES": "anzuelo, año, nube, Ñandú",
+  "workaround.indexof.tr-I-in-dotless-i": "0",
+  "workaround.indexof.sk-h-in-chata": "-1"
 }
