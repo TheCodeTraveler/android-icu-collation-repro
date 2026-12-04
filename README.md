@@ -51,14 +51,14 @@ Android values in the last column are the predictions CI asserts (see the run fo
 | Bug | Android app, `RunDotnetChecks` | .NET culture compare, sort and casing give the root values above. |
 | Control | `Repro.Console` on ubuntu-24.04 | Same checks give the tailored values. Same `None` values on Android show the tailoring is on the device. |
 | Mechanism | `ucol_getRules` through ICU4C on every host (Android: the same `libicui18n.so` .NET loads); Android also through ICU4J (`icu4j.` rows) | Rule string empty on Android, present on the control. |
-| Fix approach | ICU4C on every host; Android also ICU4J (`icu4j.` rows) | Open the locale collator, set secondary strength, compare. The tailored order survives (`ı` = `I`, `ña` > `nz`, ...). This is what a native fix would do with `ucol_clone` plus `ucol_setStrength`. |
+| Fix approach | ICU4C on every host; Android also ICU4J (`icu4j.` rows) | Open the locale collator, set secondary strength, compare. The tailored order survives (`ı` = `I`, `ña` > `nz`, ...). This shows the device's ICU still has the tailoring that .NET's rebuild throws away. |
 | Workaround | Android app and control, .NET only | `CompareOptions.IgnoreCase \| IgnoreKanaType \| IgnoreWidth` gives the tailored values on the same device (see below). |
 
 `.github/workflows/repro.yml` is green only when the control is clean and every Android cell shows the bug. `ci/assert-results.py` fails on a missing `C61-DONE`, a missing or duplicate result, or any value that differs from `expected/*.json`, so an app that did not run cannot pass. The workaround leg works for compare, sort and `IndexOf`, at the price of also ignoring kana and width differences. It does not help `ToUpper` or `ToLower` (Turkish casing stays wrong) and it does not fix `IgnoreCase` alone; both need a change in dotnet/runtime. `libicui18n.so` is on AOSP's public library list since Android 7.0, and .NET loads it itself on Android, so the ICU4C probe asserts like any other row; if it cannot load, the app logs `C61-ERROR` and no `C61-DONE`, which fails the cell.
 
 CI: (run link added after the first run)
 
-Upstream issue: (to be filed)
+Upstream: [dotnet/runtime#106560](https://github.com/dotnet/runtime/issues/106560) (open; where we comment), PR [dotnet/runtime#132002](https://github.com/dotnet/runtime/pull/132002) (open; casing fix). Collation reports closed as "Android's ICU": [#37069](https://github.com/dotnet/runtime/issues/37069), [#56407](https://github.com/dotnet/runtime/issues/56407), [#60568](https://github.com/dotnet/runtime/issues/60568).
 
 ## Root cause
 
@@ -69,7 +69,11 @@ Upstream issue: (to be filed)
 
 ## Recommended fix
 
-In `CloneCollatorWithOptions`, when `ucol_getRules()` is empty for a tailored locale, `ucol_clone` the locale collator and set strength and attributes instead of calling `ucol_openRules`. The `IgnoreCase | IgnoreKanaType | IgnoreWidth` combination already takes that path today, which is why it works as a workaround. A casing-only fix that decides Turkish casing from the language name is a separate, smaller change.
+In `CloneCollatorWithOptions`, when `ucol_getRules()` is empty for a tailored locale (`ucol_open` did not return `U_USING_DEFAULT_WARNING`), clone the locale collator and set the strength, as the `IgnoreCase | IgnoreKanaType | IgnoreWidth` path already does.
+
+Trade-off: on Android, `IgnoreCase` would then also ignore kana-type and width differences, because .NET adds those custom rules on purpose for plain `IgnoreCase` (`pal_collation.c`, `FillIgnoreKanaRules` and `FillIgnoreWidthRules`) and `ucol_clone` plus `ucol_setStrength` cannot carry them. Keeping both needs the tailoring rule strings, which Android's ICU data does not ship.
+
+For Turkish casing alone, see open PR [dotnet/runtime#132002](https://github.com/dotnet/runtime/pull/132002), which decides it from the language name.
 
 ## License
 
